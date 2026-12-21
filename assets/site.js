@@ -208,41 +208,71 @@ function showFormModal(title, message, isError = false) {
   formModal.classList.add('is-visible');
 }
 
+const CONTACT_TIMEOUT_MS = 15000;
+const contactInFlight = new WeakSet();
+
 contactForms.forEach((form) => {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!form.reportValidity()) return;
+    if (contactInFlight.has(form) || !form.reportValidity()) return;
 
     const submitButton = form.querySelector('button[type="submit"]');
     const originalLabel = submitButton ? submitButton.textContent : '';
+    const originalDisabled = submitButton?.disabled;
+    contactInFlight.add(form);
     form.classList.add('is-sending');
-    if (submitButton) submitButton.textContent = 'Enviando...';
+    form.setAttribute('aria-busy', 'true');
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.textContent = 'Enviando...';
+    }
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), CONTACT_TIMEOUT_MS);
+    let outcome = 'network';
+    let confirmed = false;
     try {
       const formData = new FormData(form);
       if (formData.get('interes') === 'Programa privado') {
         formData.set('_subject', 'Programa privado | Nueva solicitud desde Mamás de Cielo y Tierra');
       }
-      const endpoint = form.dataset.ajaxEndpoint || form.action;
-      const response = await fetch(endpoint, {
+      const response = await fetch(form.dataset.ajaxEndpoint || form.action, {
         method: 'POST',
-        headers: {
-          Accept: 'application/json',
-        },
+        headers: { Accept: 'application/json' },
         body: new URLSearchParams(formData),
+        signal: controller.signal,
       });
-      const result = await response.json().catch(() => null);
-
-      if (!response.ok || !result || result.success === false || result.success === 'false') {
-        throw new Error(result && result.message ? result.message : 'No se pudo enviar el formulario.');
+      if (!response.ok) {
+        outcome = 'http';
+      } else {
+        outcome = 'invalid_response';
+        const result = await response.json();
+        if (result?.success === false || result?.success === 'false') {
+          outcome = 'provider_rejected';
+        } else if (result?.success === true || result?.success === 'true') {
+          outcome = 'confirmed';
+          confirmed = true;
+        }
       }
+    } catch {
+      if (controller.signal.aborted) outcome = 'timeout';
+    } finally {
+      clearTimeout(timer);
+      contactInFlight.delete(form);
+      form.classList.remove('is-sending');
+      form.removeAttribute('aria-busy');
+      if (submitButton) {
+        submitButton.disabled = originalDisabled;
+        submitButton.textContent = originalLabel;
+      }
+    }
+    if (confirmed) {
       form.reset();
       showFormModal('Solicitud enviada', 'Gracias. Hemos recibido tu mensaje y responderemos con cuidado lo antes posible.');
-    } catch (error) {
-      showFormModal('No se ha podido enviar', 'Por favor, int\u00e9ntalo de nuevo en unos minutos. Si el problema contin\u00faa, vuelve a cargar la p\u00e1gina.', true);
-    } finally {
-      form.classList.remove('is-sending');
-      if (submitButton) submitButton.textContent = originalLabel;
+    } else if (outcome === 'provider_rejected') {
+      showFormModal('No se ha podido enviar', 'Tus datos siguen en el formulario. Puedes intentarlo de nuevo más tarde.', true);
+    } else {
+      showFormModal('No hemos podido confirmar el envío', 'Tus datos siguen en el formulario. Si no recibes respuesta, puedes volver a intentarlo más tarde.', true);
     }
   });
 });
