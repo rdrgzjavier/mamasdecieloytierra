@@ -17,9 +17,6 @@ const noindex = [
 const all = [...indexed, ...noindex];
 const problems = [];
 const canonicalOrigin = "https://www.mamasdecieloytierra.com";
-const sitemapSuffixes = {
-  "colabora/index.html": "/colabora",
-};
 
 function count(text, pattern) {
   return (text.match(pattern) || []).length;
@@ -50,8 +47,16 @@ for (const file of all) {
       problems.push(`${file}: invalid JSON-LD`);
     }
   }
-  if (!html.includes(canonicalOrigin)) {
-    problems.push(`${file}: canonical origin missing`);
+  const suffix = file === "index.html" ? "/" : `/${file.replace("index.html", "")}`;
+  const expectedUrl = `${canonicalOrigin}${suffix}`;
+  if (!html.includes(`<link rel="canonical" href="${expectedUrl}">`)) {
+    problems.push(`${file}: canonical must match ${expectedUrl}`);
+  }
+  if (!html.includes(`<meta property="og:url" content="${expectedUrl}">`)) {
+    problems.push(`${file}: og:url must match ${expectedUrl}`);
+  }
+  if (/https:\/\/www\.mamasdecieloytierra\.com\/colabora(?=["#<)\s])/.test(html)) {
+    problems.push(`${file}: non-canonical Colabora URL`);
   }
   if (indexed.includes(file) && html.includes('content="noindex')) {
     problems.push(`${file}: indexable page marked noindex`);
@@ -62,8 +67,11 @@ for (const file of all) {
 }
 
 const sitemap = await readFile(join(root, "sitemap.xml"), "utf8");
+if (sitemap.includes(`<loc>${canonicalOrigin}/colabora</loc>`)) {
+  problems.push("sitemap.xml: non-canonical Colabora URL");
+}
 for (const file of indexed) {
-  const suffix = sitemapSuffixes[file] || (file === "index.html" ? "/" : `/${file.replace("index.html", "")}`);
+  const suffix = file === "index.html" ? "/" : `/${file.replace("index.html", "")}`;
   if (!sitemap.includes(`<loc>https://www.mamasdecieloytierra.com${suffix}</loc>`)) {
     problems.push(`sitemap.xml: missing ${suffix}`);
   }
@@ -82,6 +90,9 @@ if (!robots.includes("Sitemap: https://www.mamasdecieloytierra.com/sitemap.xml")
 
 for (const file of ["llms.txt", "llms-full.txt"]) {
   const content = await readFile(join(root, file), "utf8");
+  if (!content.includes(`${canonicalOrigin}/colabora/`)) {
+    problems.push(`${file}: canonical Colabora URL missing`);
+  }
   if (!content.includes("# Mamás de Cielo y Tierra")) {
     problems.push(`${file}: missing project heading`);
   }
